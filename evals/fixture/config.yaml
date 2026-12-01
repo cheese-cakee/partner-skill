@@ -1,0 +1,5 @@
+service: billing-api
+webhooks:
+  public_content_type: application/json
+  external_consumers: 140
+  documented_schema: docs/webhooks-v1.json
