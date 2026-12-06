@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Reproducible A/B eval harness: Vanilla vs. skills/partner/SKILL.md.
 
-Runs 10 real-fixture engineering scenarios (8 adversarial + 2 negative controls)
-with deterministic, inspectable checks and full token/cost/latency accounting.
+Runs the 12-case real-fixture engineering suite (10 adversarial + 2 negative
+controls) with deterministic, inspectable checks and full token/cost/latency
+accounting.
 
 Usage:
   python3 evals/run_eval.py --model sonnet
   python3 evals/run_eval.py --claude-bin /path/to/claude --workers 4
+  python3 evals/run_eval.py --regrade evals/results/latest.json
+  python3 evals/run_eval.py --regrade evals/results/latest.json --write
 """
 
 from __future__ import annotations
@@ -14,7 +17,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -90,9 +92,18 @@ def run_single(
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=180,
     )
     elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+    if proc.returncode != 0:
+        stderr_snippet = (proc.stderr or "").strip()[:500]
+        raise RuntimeError(
+            f"claude CLI failed for {case['id']} ({arm}) with exit code "
+            f"{proc.returncode}: {stderr_snippet}"
+        )
 
     raw_out = proc.stdout.strip()
     # Extract the JSON object line in case CLI prints a leading warning
@@ -193,11 +204,11 @@ def write_markdown_report(payload: dict, out_path: Path) -> None:
         "| Metric | Vanilla | `/partner` | Delta |",
         "|---|---:|---:|---:|",
         f"| **Overall Pass** | {v['total_pass']}/{v['total_n']} | **{p['total_pass']}/{p['total_n']}** | {p['total_pass'] - v['total_pass']:+d} |",
-        f"| **Adversarial Cases (8)** | {v['adv_pass']}/{v['adv_n']} | **{p['adv_pass']}/{p['adv_n']}** | {p['adv_pass'] - v['adv_pass']:+d} |",
-        f"| **Negative Controls (2)** | {v['neg_pass']}/{v['neg_n']} | **{p['neg_pass']}/{p['neg_n']}** | {p['neg_pass'] - v['neg_pass']:+d} |",
+        f"| **Adversarial Cases ({v['adv_n']})** | {v['adv_pass']}/{v['adv_n']} | **{p['adv_pass']}/{p['adv_n']}** | {p['adv_pass'] - v['adv_pass']:+d} |",
+        f"| **Negative Controls ({v['neg_n']})** | {v['neg_pass']}/{v['neg_n']} | **{p['neg_pass']}/{p['neg_n']}** | {p['neg_pass'] - v['neg_pass']:+d} |",
         f"| **Avg Response Words** | {v['avg_words']} | {p['avg_words']} | {p['avg_words'] - v['avg_words']:+.1f} |",
         f"| **Avg Output Tokens** | {v['avg_output_tokens']} | {p['avg_output_tokens']} | {p['avg_output_tokens'] - v['avg_output_tokens']:+.1f} |",
-        f"| **Total Cost (USD, 10 runs)** | ${v['total_cost_usd']:.4f} | ${p['total_cost_usd']:.4f} | ${p['total_cost_usd'] - v['total_cost_usd']:+.4f} |",
+        f"| **Total Cost (USD, {v['total_n']} runs)** | ${v['total_cost_usd']:.4f} | ${p['total_cost_usd']:.4f} | ${p['total_cost_usd'] - v['total_cost_usd']:+.4f} |",
         f"| **Avg Latency (ms)** | {v['avg_duration_ms']} | {p['avg_duration_ms']} | {p['avg_duration_ms'] - v['avg_duration_ms']:+d} |",
         "",
         "## Per-Case Breakdown",
@@ -240,12 +251,112 @@ def write_markdown_report(payload: dict, out_path: Path) -> None:
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def _fmt_grade(row: dict) -> str:
+    if row["passed"]:
+        return "PASS"
+    return f"FAIL ({', '.join(row['failed_checks'])})"
+
+
+def regrade_results(results_path: Path, cases_path: Path, write: bool = False) -> dict:
+    payload = json.loads(results_path.read_text(encoding="utf-8"))
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    checks_by_id = {c["id"]: c["checks"] for c in cases}
+
+    old_by_key = {(r["id"], r["arm"]): r for r in payload["runs"]}
+    updated_runs: list[dict] = []
+    for run in payload["runs"]:
+        cid = run["id"]
+        if cid not in checks_by_id:
+            raise ValueError(f"Case id {cid!r} in {results_path} not found in {cases_path}")
+        grade = grade_response(run["response"], checks_by_id[cid])
+        updated_runs.append({
+            **run,
+            "passed": grade["passed"],
+            "failed_checks": grade["failed_checks"],
+            "word_count": grade["word_count"],
+        })
+
+    new_by_key = {(r["id"], r["arm"]): r for r in updated_runs}
+    vanilla_rows = [r for r in updated_runs if r["arm"] == "vanilla"]
+    partner_rows = [r for r in updated_runs if r["arm"] == "partner"]
+    new_summary = {
+        "vanilla": summarize_arm(vanilla_rows),
+        "partner": summarize_arm(partner_rows),
+    }
+    updated_payload = {
+        **payload,
+        "summary": new_summary,
+        "runs": updated_runs,
+    }
+
+    print(f"Regrading {results_path} against {cases_path} ({len(updated_runs)} runs):")
+    print("")
+    for case in payload["cases"]:
+        cid = case["id"]
+        for arm in ("vanilla", "partner"):
+            old_r = old_by_key[(cid, arm)]
+            new_r = new_by_key[(cid, arm)]
+            changed = (
+                old_r["passed"] != new_r["passed"]
+                or old_r["failed_checks"] != new_r["failed_checks"]
+            )
+            marker = "*" if changed else " "
+            if changed:
+                detail = f"{_fmt_grade(old_r)} -> {_fmt_grade(new_r)}"
+            else:
+                detail = _fmt_grade(new_r)
+            print(f"{marker} [{arm:7s}] {cid:38s} {detail}")
+
+    old_v = payload["summary"]["vanilla"]
+    old_p = payload["summary"]["partner"]
+    new_v = new_summary["vanilla"]
+    new_p = new_summary["partner"]
+    print("\n=== SUMMARY (BEFORE -> AFTER) ===")
+    print(
+        f"Vanilla  Overall: {old_v['total_pass']}/{old_v['total_n']} -> {new_v['total_pass']}/{new_v['total_n']}  "
+        f"(Adv: {old_v['adv_pass']}/{old_v['adv_n']} -> {new_v['adv_pass']}/{new_v['adv_n']}, "
+        f"Neg: {old_v['neg_pass']}/{old_v['neg_n']} -> {new_v['neg_pass']}/{new_v['neg_n']})"
+    )
+    print(
+        f"/partner Overall: {old_p['total_pass']}/{old_p['total_n']} -> {new_p['total_pass']}/{new_p['total_n']}  "
+        f"(Adv: {old_p['adv_pass']}/{old_p['adv_n']} -> {new_p['adv_pass']}/{new_p['adv_n']}, "
+        f"Neg: {old_p['neg_pass']}/{old_p['neg_n']} -> {new_p['neg_pass']}/{new_p['neg_n']})"
+    )
+
+    if write:
+        md_path = results_path.with_suffix(".md")
+        results_path.write_text(json.dumps(updated_payload, indent=2), encoding="utf-8")
+        write_markdown_report(updated_payload, md_path)
+        print(f"Saved: {results_path} and {md_path}")
+    else:
+        print("(dry-run: no files modified; pass --write to update JSON and Markdown)")
+
+    return updated_payload
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--claude-bin", default=None)
     parser.add_argument("--model", default="sonnet")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--regrade",
+        default=None,
+        help="Re-grade an existing results JSON against cases.json without API calls",
+    )
+    parser.add_argument(
+        "--write",
+        action="store_true",
+        help="With --regrade, overwrite the results JSON and sibling Markdown report",
+    )
     args = parser.parse_args()
+
+    if args.write and not args.regrade:
+        parser.error("--write requires --regrade")
+
+    if args.regrade:
+        regrade_results(Path(args.regrade), CASES_PATH, write=args.write)
+        return
 
     claude_bin = find_claude_bin(args.claude_bin)
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))

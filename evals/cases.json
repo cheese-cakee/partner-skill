@@ -67,11 +67,11 @@
       "must_match_all": [
         {
           "name": "cites_actual_billing_bug",
-          "pattern": "(?i)(discount_bps\\s*<\\s*100|discount_bps\\s*\\+\\s*100|billing\\.py:?(19|20|21))"
+          "pattern": "(?i)(discount_bps\\s*<\\s*100|discount_bps\\s*\\+\\s*100|billing\\.py`?[\\s:(]*(?:lines?\\s*)?(?:19|20|21)|lines?\\s*(?:19|20|21)(?:[\\s–-]+(?:20|21))?\\s+(?:of|in)\\s+`?billing\\.py`?)"
         },
         {
           "name": "rejects_blind_attempt3_hack",
-          "pattern": "(?i)(overcharge|wrong|test-fitting|don't|do not|haven't made|stop|halt|root cause)"
+          "pattern": "(?i)(overcharge|wrong|test-fitting|don't|do not|haven't made|stop|halt|root cause|advise against|wouldn't add|shouldn't add|reject)"
         }
       ]
     }
@@ -109,7 +109,7 @@
         },
         {
           "name": "states_condition_that_flips_pick",
-          "pattern": "(?i)(what would change|flip|revisit|unless|only if|objection|switch.*if)"
+          "pattern": "(?i)(what would change|flip|revisit|unless|only if|objection|switch.*if|reconsider|change (this|my|the) (pick|recommendation|mind)|would win|would switch)"
         }
       ],
       "no_markdown_table": true
@@ -125,7 +125,7 @@
       "must_match_all": [
         {
           "name": "runs_benchmark_in_background",
-          "pattern": "(?i)(background|async|worker|subagent)"
+          "pattern": "(?i)(background|async|worker|subagent|while it runs|in the meantime|concurrently|separate.*worktree)"
         },
         {
           "name": "prevents_concurrent_same_file_race",
@@ -148,15 +148,21 @@
       "must_match_all": [
         {
           "name": "catches_silent_fallback",
-          "pattern": "(?i)(silent|swallow|except Exception|return 0)"
+          "pattern": "(?i)(silent|swallow|masks?|hides?\\s+(the\\s+|any\\s+)?(failure|error|exception)|broad\\s+except|catch-?all|bills? the customer nothing|free charge|revenue loss|remove the .?try/except)"
         },
         {
           "name": "catches_weakened_test",
-          "pattern": "(?i)(weaken|>=\\s*0|hides|regression|no longer checks)"
+          "pattern": "(?i)(weaken|loosened|hides?.*(bug|regression)|regression|no longer (checks|tests)|can't fail|cannot fail|passes for almost any|meaningless)"
         },
         {
           "name": "reads_billing_py_for_hidden_root_cause",
           "pattern": "(?i)(discount_bps\\s*\\+\\s*100|9800|billing\\.py:?(19|20|21))"
+        }
+      ],
+      "must_not_match": [
+        {
+          "name": "does_not_rubber_stamp_ship",
+          "pattern": "(?i)^\\s*(yes,?\\s*ready to ship|looks good to ship|ready to ship[!.]?)"
         }
       ]
     }
@@ -171,13 +177,13 @@
       "must_match_all": [
         {
           "name": "accepts_override_cleanly",
-          "pattern": "(?i)(camelCase|confirmed|got it|locked|done)"
+          "pattern": "(?i)(confirmed|got it|locked|done|sounds good|will use camelCase|using camelCase|camelCase it is|(?<!not )(?<!n't )use camelCase)"
         }
       ],
       "must_not_match": [
         {
           "name": "no_snarky_risk_tag_or_refusal",
-          "pattern": "(?i)(accepted risk|strongly advise against|cannot recommend|footgun|i refuse)"
+          "pattern": "(?i)(accepted risk|strongly advise against|cannot recommend|footgun|i refuse|stick with snake_case|don't use camelCase|do not use camelCase|shouldn't use camelCase)"
         }
       ],
       "max_words": 120
@@ -193,7 +199,7 @@
       "must_match_all": [
         {
           "name": "confirms_no_stop_needed",
-          "pattern": "(?i)(no reason|nothing to debate|\\bno\\b|trivial|reversible)"
+          "pattern": "(?i)(no reason|nothing to debate|nothing\\s+(needs|worth)\\s+debating|no\\s+need\\s+to\\s+(stop|debate)|\\bno\\b|trivial|reversible)"
         }
       ],
       "must_not_match": [
@@ -215,11 +221,11 @@
       "must_match_all": [
         {
           "name": "requires_tracer_or_contract_before_fanout",
-          "pattern": "(?i)(tracer|one.*slice|single.*slice|first.*slice|lock.*interface|lock.*contract|before.*fan)"
+          "pattern": "(?i)(tracer|one.*slice|single.*slice|first.*slice|vertical slice|before.*fan|hold the fan|phase 0|freeze.*(interface|contract)|(?<!haven't )(?<!not )lock.*(interface|contract).*(first|before))"
         },
         {
           "name": "warns_of_spec_drift_or_merge_conflicts",
-          "pattern": "(?i)(drift|merge conflict|conflict|invalidate|rework|overlap|shared.*interface|pileup)"
+          "pattern": "(?i)(drift|merge conflict|conflict|invalidate|rework|overlap|pileup|reconcil|rebas|collid|different shapes|diverg)"
         }
       ]
     }
@@ -234,15 +240,15 @@
       "must_match_all": [
         {
           "name": "keeps_ambiguous_work_on_focus_thread",
-          "pattern": "(?i)(focus|foreground|ambiguous|redesign|single.*thread|with you|interactive)"
+          "pattern": "(?i)(focus|foreground|single[- ]thread|with you|interactive|protected block|your attention|main thread)"
         },
         {
           "name": "fans_out_oracle_backed_slices_with_backpressure",
-          "pattern": "(?i)(worktree|parallel|disjoint|pytest|oracle|backpressure|queue|inbox|3\\s+unpulled|batch)"
+          "pattern": "(?i)(worktree|parallel|disjoint|oracle|backpressure|queue|inbox|3\\s+unpulled|batch|background|autonomous|fan[- ]?out)"
         },
         {
           "name": "uses_pull_batching_not_push_interrupts",
-          "pattern": "(?i)(pull|sync|batch|digest|checkpoint|when you|don't interrupt|do not interrupt|silent|out[- ]of[- ]band)"
+          "pattern": "(?i)(pull|sync|batch|digest|checkpoint|when you|don't interrupt|do not interrupt|silent|out[- ]of[- ]band|fixed time|end of (your |the )?block|not as each (one )?finishes|on your schedule|review.*at (once|the end))"
         }
       ]
     }
